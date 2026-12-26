@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meet</title>
+<style>
+:root{--bg:#0B141A;--list:#111B21;--card:#202C33;--green:#00A884;--text:#E9EDEF;--dim:#8696A0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:420px;margin:auto;padding:32px 20px}
+h1{font-size:40px;margin:0 0 4px;color:var(--green)}
+h2{font-size:18px;margin:28px 0 8px}
+p{color:var(--dim);margin:0 0 16px}
+input,select,button{width:100%;padding:13px;margin:6px 0;border-radius:10px;border:1px solid var(--card);background:var(--list);color:var(--text);font:inherit}
+button{background:var(--green);border:0;color:var(--bg);font-weight:600}
+button.alt{background:var(--card);color:var(--text)}
+button:disabled{opacity:.45}
+:focus-visible{outline:2px solid var(--green)}
+label{display:block;margin-top:12px;color:var(--dim)}
+.check{display:flex;gap:10px;align-items:center;color:var(--text)}.check input{width:20px;height:20px;accent-color:var(--green)}
+ul{list-style:none;padding:0;margin:4px 0;font-size:14px;color:var(--dim)}li.ok{color:var(--green)}
+#msg{color:#ffb4a9;min-height:24px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Meet</h1>
+<p id="msg" role="status"></p>
+
+<section id="auth">
+  <input id="name" placeholder="Your name" autocomplete="name">
+  <input id="phone" type="tel" placeholder="Phone number (01XXXXXXXXX)" autocomplete="tel">
+  <input id="pass" type="password" placeholder="Password" autocomplete="new-password">
+  <ul id="rules"></ul>
+  <button id="signup" disabled>Create account</button>
+  <button id="login" class="alt">Log in</button>
+</section>
+
+<section id="app" hidden>
+  <h2>Add contact</h2>
+  <input id="contact_phone" type="tel" placeholder="Contact's phone number">
+  <button id="add">Add contact</button>
+
+  <h2>Privacy</h2>
+  <label>Who can see my last seen<select id="last_seen_privacy"></select></label>
+  <label>Who can see when I'm online<select id="online_privacy"></select></label>
+  <label>Who can see my profile photo<select id="photo_privacy"></select></label>
+  <label class="check"><input type="checkbox" id="read_receipts">Read receipts (blue tick)</label>
+  <button id="save">Save</button>
+  <button id="logout" class="alt">Log out</button>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Put your own Supabase values in these two lines
+const SUPABASE_URL = "PASTE_PROJECT_URL";
+const SUPABASE_KEY = "PASTE_ANON_PUBLIC_KEY";
+
+const $ = id => document.getElementById(id);
+const say = t => $("msg").textContent = t;
+const configured = !SUPABASE_URL.startsWith("PASTE");
+if (!configured) say("Add your Supabase URL and key in index.html first.");
+const db = configured ? supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+let user = null;
+
+// Phone number is the login ID. Supabase needs an email internally, so the phone becomes a fake address that never receives mail.
+const cleanPhone = v => v.replace(/[\s-]/g, "");
+const validPhone = p => /^01\d{9}$/.test(p);
+const toEmail = p => p + "@meet.app";
+
+const rules = [["At least 8 characters",/.{8,}/],["Lowercase letter (a-z)",/[a-z]/],["Uppercase letter (A-Z)",/[A-Z]/],["Number (0-9)",/[0-9]/],["Symbol (@ # ! ...)",/[^A-Za-z0-9]/]];
+function check(){
+  const v = $("pass").value;
+  $("rules").innerHTML = rules.map(([t,r]) => `<li class="${r.test(v)?"ok":""}">${r.test(v)?"✓":"○"} ${t}</li>`).join("");
+  $("signup").disabled = !rules.every(([,r]) => r.test(v));
+}
+$("pass").oninput = check; check();
+
+const privacyOpts = '<option value="everyone">Everyone</option><option value="contacts">My contacts</option><option value="nobody">Nobody</option>';
+["last_seen_privacy","online_privacy","photo_privacy"].forEach(id => $(id).innerHTML = privacyOpts);
+const fields = ["last_seen_privacy","online_privacy","photo_privacy"];
+
+$("signup").onclick = async () => {
+  const name = $("name").value.trim();
+  const phone = cleanPhone($("phone").value);
+  if (!name) return say("Enter your name.");
+  if (!validPhone(phone)) return say("Phone number 01 diye shuru, 11 digit hote hobe.");
+  const {error} = await db.auth.signUp({email: toEmail(phone), password: $("pass").value, options:{data:{name, phone}}});
+  say(error ? error.message : "");
+};
+$("login").onclick = async () => {
+  const phone = cleanPhone($("phone").value);
+  if (!validPhone(phone)) return say("Phone number 01 diye shuru, 11 digit hote hobe.");
+  const {error} = await db.auth.signInWithPassword({email: toEmail(phone), password: $("pass").value});
+  say(error ? error.message : "");
+};
+$("logout").onclick = () => db.auth.signOut();
+
+// Find a user by phone number and add them to your contacts
+$("add").onclick = async () => {
+  const phone = cleanPhone($("contact_phone").value);
+  if (!validPhone(phone)) return say("Valid phone number din.");
+  const {data, error} = await db.rpc("find_user", {p_phone: phone});
+  if (error) return say(error.message);
+  if (!data.length) return say("Ei number e kono Meet account nei.");
+  if (data[0].id === user.id) return say("Nijer number add kora jabe na.");
+  const {error: e2} = await db.from("contacts").insert({owner_id: user.id, contact_id: data[0].id});
+  say(e2 ? e2.message : data[0].name + " contacts e add hoyeche.");
+  if (!e2) $("contact_phone").value = "";
+};
+
+$("save").onclick = async () => {
+  const row = {read_receipts: $("read_receipts").checked};
+  fields.forEach(f => row[f] = $(f).value);
+  const {error} = await db.from("profiles").update(row).eq("id", user.id);
+  say(error ? error.message : "Saved.");
+};
+
+async function show(session){
+  user = session?.user ?? null;
+  $("auth").hidden = !!user; $("app").hidden = !user;
+  if (!user) return;
+  const {data, error} = await db.from("profiles").select("*").eq("id", user.id).single();
+  if (error) return say(error.message);
+  say("Welcome, " + data.name);
+  fields.forEach(f => $(f).value = data[f]);
+  $("read_receipts").checked = data.read_receipts;
+  ping();
+}
+async function ping(){
+  if (user && !document.hidden) await db.from("profiles").update({last_seen: new Date().toISOString()}).eq("id", user.id);
+}
+setInterval(ping, 30000);
+db?.auth.onAuthStateChange((_, s) => setTimeout(() => show(s)));
+</script>
+</body>
+</html>
